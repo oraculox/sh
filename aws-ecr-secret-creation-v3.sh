@@ -1,3 +1,67 @@
+#!/usr/bin/env bash
+set +x
+set -euo pipefail
+
+NS=${NS:?Set NS to the target namespace}
+: "${AWS_REGION:?Set AWS_REGION}" "${AWS_ACCOUNT_ID:?Set AWS_ACCOUNT_ID}"
+[[ $AWS_ACCOUNT_ID =~ ^[0-9]{12}$ ]] || { echo "AWS_ACCOUNT_ID must contain 12 digits." >&2; exit 1; }
+if [[ -z ${AWS_ACCESS_KEY_ID:-} ]]; then
+  read -rsp 'AWS access key ID: ' AWS_ACCESS_KEY_ID
+  echo >&2
+fi
+if [[ -z ${AWS_SECRET_ACCESS_KEY:-} ]]; then
+  read -rsp 'AWS secret access key: ' AWS_SECRET_ACCESS_KEY
+  echo >&2
+fi
+: "${AWS_ACCESS_KEY_ID:?Access key ID is empty}" "${AWS_SECRET_ACCESS_KEY:?Secret access key is empty}"
+
+context=$(kubectl config current-context)
+k=(kubectl --context "$context" --namespace "$NS")
+echo "Installing in context $context, namespace $NS"
+{
+  for key in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_REGION AWS_ACCOUNT_ID AWS_SESSION_TOKEN; do
+    if [[ -n ${!key:-} ]]; then
+      printf '%s=%s\n' "$key" "${!key}"
+    fi
+  done
+} | "${k[@]}" create secret generic ecr-credentials-sync-aws --from-env-file=/dev/stdin --dry-run=client -o json |
+  "${k[@]}" apply --server-side --field-manager=ecr-sync-installer -f -
+
+"${k[@]}" apply -f - <<'YAML'
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ecr-credentials-sync
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ecr-credentials-sync
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["regcred"]
+    verbs: ["patch", "get"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ecr-credentials-sync
+subjects:
+  - kind: ServiceAccount
+    name: ecr-credentials-sync
+roleRef:
+  kind: Role
+  name: ecr-credentials-sync
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ecr-credentials-sync
 spec:
   schedule: "0 */6 * * *"
   concurrencyPolicy: Forbid
