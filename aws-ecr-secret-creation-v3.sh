@@ -2,18 +2,41 @@
 set +x
 set -euo pipefail
 
-NS=${NS:?Set NS to the target namespace}
-: "${AWS_REGION:?Set AWS_REGION}" "${AWS_ACCOUNT_ID:?Set AWS_ACCOUNT_ID}"
-[[ $AWS_ACCOUNT_ID =~ ^[0-9]{12}$ ]] || { echo "AWS_ACCOUNT_ID must contain 12 digits." >&2; exit 1; }
-if [[ -z ${AWS_ACCESS_KEY_ID:-} ]]; then
-  read -rsp 'AWS access key ID: ' AWS_ACCESS_KEY_ID
-  echo >&2
+prompt_required() {
+  local name=$1 label=$2 mode=${3:-visible}
+  local options=(-r)
+  if [[ $mode == hidden ]]; then
+    options+=(-s)
+  fi
+  while [[ -z ${!name:-} ]]; do
+    printf '%s: ' "$label" >&2
+    if ! IFS= read "${options[@]}" "$name"; then
+      printf '\nMissing input for %s.\n' "$name" >&2
+      return 1
+    fi
+    if [[ $mode == hidden ]]; then
+      printf '\n' >&2
+    fi
+    if [[ -z ${!name} ]]; then
+      echo "A value is required." >&2
+    fi
+  done
+}
+
+prompt_required NS 'Target Kubernetes namespace'
+prompt_required AWS_REGION 'AWS region (e.g. eu-west-2)'
+prompt_required AWS_ACCOUNT_ID 'AWS account ID (12 digits)'
+while [[ ! $AWS_ACCOUNT_ID =~ ^[0-9]{12}$ ]]; do
+  echo "AWS account ID must contain exactly 12 digits." >&2
+  AWS_ACCOUNT_ID=
+  prompt_required AWS_ACCOUNT_ID 'AWS account ID (12 digits)'
+done
+prompt_required AWS_ACCESS_KEY_ID 'AWS access key ID' hidden
+prompt_required AWS_SECRET_ACCESS_KEY 'AWS secret access key' hidden
+if [[ -t 0 && -z ${AWS_SESSION_TOKEN:-} ]]; then
+  read -rsp 'AWS session token (press Enter for long-term credentials): ' AWS_SESSION_TOKEN
+  printf '\n' >&2
 fi
-if [[ -z ${AWS_SECRET_ACCESS_KEY:-} ]]; then
-  read -rsp 'AWS secret access key: ' AWS_SECRET_ACCESS_KEY
-  echo >&2
-fi
-: "${AWS_ACCESS_KEY_ID:?Access key ID is empty}" "${AWS_SECRET_ACCESS_KEY:?Secret access key is empty}"
 
 context=$(kubectl config current-context)
 k=(kubectl --context "$context" --namespace "$NS")
