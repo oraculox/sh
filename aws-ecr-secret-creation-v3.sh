@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+## curl -fsSl https://raw.githubusercontent.com/oraculox/sh/main/aws-ecr-secret-creation-v3.sh -o aws-ecr-secret-creation.sh && sh aws-ecr-secret-creation.sh
+
 set +x
 set -euo pipefail
 
